@@ -1,64 +1,66 @@
 # GRBL Phone Automation
 
-用一台 GRBL 写字机的笔尖去点手机屏幕，摄像头做闭环确认，本机 HTTP / MCP 接口给 AI 调用。
+**English** · [简体中文](README.zh-CN.md)
 
-不装 App、不开 ADB、不需要 root，也不受 iOS 限制——物理触控，系统界面、任何 App 都能点。
+Tap a phone screen with a GRBL plotter's pen. A camera watches the screen, an AI or a YAML workflow plans normalized `u/v` targets, and a loopback-only HTTP/MCP service moves the pen.
 
-> Windows 专用（tkinter 控制台、CH340 串口、DirectShow/MSMF 摄像头）。
-> 项目最初在一台固件名为 `BtWriter` 的写字机上开发，因此源码与便携版程序保留了 `BtWriter` 前缀。
+No app to install, no ADB, no root, no iOS restrictions — it is a real physical touch, so it works on system dialogs and any third-party app.
 
-## 为什么这样做
+> Windows only (tkinter console, CH340 serial, DirectShow/MSMF camera).
+> The project started on a plotter whose firmware reports itself as `BtWriter`, which is why the source files and the portable executable keep that prefix.
 
-- **跨系统**：Android / iOS / 鸿蒙都行，不依赖调试授权和自动化框架。
-- **不会被判定为模拟输入**：对手机来说就是一次真实触摸。
-- **可以点任何东西**：系统弹窗、通知栏、支付确认、第三方 App。
-- **代价是慢**：一次点按 1～3 秒（取决于机头行程），适合低频、需要判断的自动化，不适合刷量。
+## Why do it this way
 
-## 工作原理
+- **Works across OSes**: Android, iOS, HarmonyOS — no debug authorization, no automation framework.
+- **Never flagged as synthetic input**: to the phone it is an ordinary finger.
+- **Can tap anything**: system prompts, notification shade, payment confirmations, any app.
+- **The cost is speed**: roughly 1–3 s per touch depending on travel. Good for low-frequency, judgment-heavy automation; bad for bulk actions.
+
+## How it works
 
 ```
-        ┌──────────────┐   画面    ┌──────────────┐
-        │  摄像头       │─────────▶│  AI / 脚本    │
-        │ (iVCam 等)   │◀─────────│  规划下一步    │
-        └──────┬───────┘   动作    └──────┬───────┘
-               │                          │ u/v 归一化坐标
+        ┌──────────────┐  frames   ┌──────────────┐
+        │    camera    │──────────▶│  AI / script │
+        │ (iVCam, etc) │◀──────────│  plan a step │
+        └──────┬───────┘  actions  └──────┬───────┘
+               │                          │ normalized u/v
                │                          ▼
                │                  ┌──────────────┐
-               │   park 让位      │ grbl_service │  127.0.0.1:8768
-               ▼                  │  串口独占     │
+               │   park away      │ grbl_service │  127.0.0.1:8768
+               ▼                  │ owns the port│
         ┌──────────────┐          └──────┬───────┘
-        │  写字机笔尖   │◀────────────────┘ G1 X/Y + Z 下压
-        │  (GRBL/CH340)│
+        │  plotter pen │◀────────────────┘ G1 X/Y + Z press
+        │ (GRBL/CH340) │
         └──────────────┘
 ```
 
-1. 机器原点 = 手机屏幕中心，所有目标坐标用 `u/v ∈ [0,1]` 表示。
-2. 标定得到的仿射矩阵把屏幕坐标换算成机器 XY，因此手机可以斜放。
-3. Z 只发下压动作，抬笔靠笔架弹簧回弹，再用 `G92` 重设逻辑 Z 坐标（不发 Z 上行，避免打齿）。
-4. 动作完成后机头移到摄像头不遮挡的位置（park），服务返回后才取新帧。**API 返回 ok 不等于点中了**，必须看新画面。
+1. The machine origin is the phone screen centre; every target is a screen fraction `u/v ∈ [0,1]`.
+2. A calibrated affine matrix converts screen coordinates to machine XY, so the phone may sit at an angle.
+3. Z only ever presses down; the pen is lifted by a spring, then logical Z is reset with `G92` (never send Z-up, it strips the gear).
+4. After each action the head parks where it does not block the camera, and only then is a new frame pulled. **An API `ok` does not mean the tap landed** — always check the next frame.
 
-## 硬件与前置
+## Requirements
 
-- GRBL 写字机（本方案在 BtWriter / CH340 上实测），行程 ≥ 300×300 mm，Z 行程约 9 mm。
-- 手机固定在写字机工作台上，屏幕中心大致对准机器行程中心。
-- 一个能俯拍屏幕的摄像头：iVCam、DroidCam、USB 摄像头均可，索引写进 `tapper_config.json`。
-- Python 3.10+。
+- A GRBL plotter (developed and tested on a BtWriter / CH340 rig), travel ≥ 300×300 mm, Z travel about 9 mm.
+- Phone clamped to the bed, screen centre roughly over the machine centre.
+- A camera looking down at the screen: iVCam, DroidCam or a plain USB camera. Set its index in `tapper_config.json`.
+- Python 3.10+.
 
-## 快速开始
+## Quick start
 
 ```powershell
 git clone https://github.com/lxw763660599-a11y/grbl-phone-automation.git
-cd btwriter-phone
+cd grbl-phone-automation
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-1. **摆放设备**：笔尖能覆盖整个屏幕，机头停靠位不挡摄像头视线；不要让其他程序占用串口。
-2. **启动控制服务**：双击 `启动写字机控制服务.bat`，或 `python grbl_service.py`。只监听 `127.0.0.1:8768`。
-3. **设零**：控制台里把笔尖对准屏幕中心，点「设当前点为屏幕中心零点」，或 `python phone_tapper.py set-zero`。`status` 应返回 `Idle` 且 `origin_valid: true`。
-4. **标定**：打开控制台 → 手机浏览器打开 `touch_server.py` 显示的采样页 → 点「开始 / 显示亮点」→ 逐点对准、点按并记录 → 至少 3 个不共线点后「拟合并保存」。详见下文。
-5. **试一次点按**：`python phone_tapper.py tap 0.5 0.5`，看摄像头画面确认落点。
+1. **Set up the rig.** The pen must reach every part of the screen, and the parked position must not block the camera. Nothing else may hold the serial port.
+2. **Start the service.** Run `启动写字机控制服务.bat` (Windows: "start plotter control service") or `python grbl_service.py`. It binds `127.0.0.1:8768` only.
+3. **Zero it.** In the console, put the pen tip on the screen centre and click "set current point as screen-centre zero", or run `python phone_tapper.py set-zero`. `status` must report `Idle` with `origin_valid: true`.
+4. **Calibrate.** Open the console, open the sampling page served by `touch_server.py` in the phone browser, click "start / show markers", align the pen on each marker, tap and record, then fit and save after at least 3 non-collinear points.
+5. **Try one tap.** `python phone_tapper.py tap 0.5 0.5`, then look at the camera frame to confirm where it landed.
 
 ```powershell
 python phone_tapper.py status
@@ -67,135 +69,139 @@ python phone_tapper.py tap 0.5 0.5
 python phone_tapper.py swipe 0.5 0.8 0.5 0.2
 ```
 
-## 坐标与标定
+## Coordinates and calibration
 
-- `u/v` 是屏幕比例，左上 `(0,0)`、右下 `(1,1)`；**不要拿照片像素当触屏坐标**。
-- 标定结果存 `tapper_config.json` 的 `affine`（2×3 矩阵）+ `screen_css_w/h`（采样页视口）。未标定时触控会被拒绝。
-- 采样点距屏幕边缘保留 20% 余量，边缘区域靠仿射外推；换手机、换摆位、改夹持后必须重标。
-- 手机屏幕不同位置的接触深度不同，用 `z_contact_map` 按 `u/v` 局部记录 `z_rest_mm`；一次只改一个点，别无界加深。
-- 仓库里的 `tapper_config.json` 是**未标定模板**（`affine: null`），第一次使用必须自己标。
+- `u/v` are screen fractions, `(0,0)` top-left and `(1,1)` bottom-right. **Never use camera pixels as touch coordinates.**
+- Calibration lives in `tapper_config.json` as `affine` (2×3 matrix) plus `screen_css_w/h` (the sampling page viewport). Uncalibrated rigs reject all touches.
+- Sample points keep a 20 % margin from the screen edge; the border is extrapolated. Re-calibrate after changing phone, position or clamping.
+- Contact depth differs across the screen. `z_contact_map` records `z_rest_mm` per `u/v` region — change one point at a time, never deepen without bound.
+- The shipped `tapper_config.json` is an **uncalibrated template** (`affine: null`); you must calibrate before the first touch.
 
-参考精度：12 点拟合最大误差约 1.1 CSS px，重载后复测中心点约 0.4 px。
+Reference accuracy from our 12-point fit: max error about 1.1 CSS px, 0.4 px on a centre re-check after reload.
 
 ## HTTP API
 
-固定绑定本机回环，端口 `8768`。
+Loopback only, port `8768`.
 
-| 方法 | 路径 | 说明 |
+| Method | Path | Notes |
 |---|---|---|
-| GET | `/health` | 服务版本与特性 |
-| GET | `/api/status` | Grbl 状态、串口、原点、行程与限位设置 |
-| GET | `/api/camera.jpg` | 最新一帧（响应头带帧序号、帧龄、动作 ID） |
+| GET | `/health` | Build and feature flags |
+| GET | `/api/status` | Grbl state, port, origin, travel and limit settings |
+| GET | `/api/camera.jpg` | Latest frame; headers carry frame sequence, frame age and last action id |
 | POST | `/api/tap` | `{"u":0.5,"v":0.5}` |
-| POST | `/api/tap-sequence` | `{"points":[...]}`，最多 50 点，整串预检后连续执行，末尾只停车一次 |
+| POST | `/api/tap-sequence` | `{"points":[...]}`, up to 50 points, all validated up front, one park at the end |
 | POST | `/api/swipe` | `{"u1":..,"v1":..,"u2":..,"v2":..,"duration_ms":600}` |
-| POST | `/api/goto` | 抬笔移动到屏幕坐标 |
+| POST | `/api/goto` | Lift-and-move to a screen coordinate |
 | POST | `/api/stop` | Grbl feed hold |
 
-服务**不接受任意 G-code**，只有以上有限动作；所有目标都做屏幕范围、机器行程、Z 行程和半径限制检查。
+The service **accepts no arbitrary G-code** — only the actions above, each checked against screen bounds, machine travel, Z travel and radius limits.
 
-输入一串文字时，把屏幕键盘按键拼成一个 `tap-sequence` 一次打完，中间不停车——每敲一个键回一次停车位会慢十倍，还会改变画面。
+To type text, batch the on-screen keys into one `tap-sequence` and run it in a single pass. Parking after every keystroke is about ten times slower and changes the screen between keys.
 
-## MCP：让 AI 直接操作
+## MCP: let an AI drive it
 
-`phone_mcp_server.py` 把能力封装成 6 个工具，只连 `127.0.0.1:8768`，自身不开串口、不发 G-code。
+`phone_mcp_server.py` wraps everything into six tools. It only talks to `127.0.0.1:8768`; it never opens the serial port or emits G-code.
 
-- `phone_status`：检查服务、Grbl、原点
-- `phone_camera`：最新画面
-- `phone_tap` / `phone_tap_sequence` / `phone_swipe`：动作 + 对应新帧
-- `phone_stop`：急停
+- `phone_status` — service, Grbl and origin check
+- `phone_camera` — latest frame
+- `phone_tap` / `phone_tap_sequence` / `phone_swipe` — action plus its matching fresh frame
+- `phone_stop` — emergency feed hold
 
-stdio 配置：
+stdio config:
 
 ```json
 {
   "mcpServers": {
-    "btwriter-phone": {
+    "grbl-phone": {
       "command": "python",
-      "args": ["F:\\path\\to\\btwriter-phone\\phone_mcp_server.py"]
+      "args": ["C:\\path\\to\\grbl-phone-automation\\phone_mcp_server.py"]
     }
   }
 }
 ```
 
-Streamable HTTP：`python phone_mcp_server.py --http` → `http://127.0.0.1:8769/mcp`。
+Streamable HTTP: `python phone_mcp_server.py --http` → `http://127.0.0.1:8769/mcp`.
 
-## 固定流程与 AI 半自动
+## Fixed workflows and semi-auto AI
 
 ```powershell
-# 重放已校准的 YAML，关键节点用本机 OCR 核对
+# Replay a calibrated YAML with local OCR checkpoints
 python workflow_runner.py run flows\wechat_nihao.yaml
-# 外发动作要显式授权
+# Outbound actions need explicit authorization
 python workflow_runner.py run flows\wechat_nihao.yaml --approve-send
 ```
 
-流程在标题、键盘、草稿或发送后画面不匹配时**停止并保存截图**，不会猜坐标。`flows/` 里的坐标来自一台具体设备，仅作结构示例。
+A workflow that sees a wrong title, keyboard, draft or post-send screen **stops and saves a screenshot** rather than guessing coordinates. The coordinates in `flows/` come from one specific rig and are structural examples only.
 
-`ai-task` 模式由 AI 每步观察 → 规划 → 执行 → 再取帧复核，需要可选的 `phone_automation` 组件（本地 GUI 模型 + OCR + 透视矫正），通过环境变量指定：
+`ai-task` mode has the AI observe, plan, act, then re-check each step. It needs the optional `phone_automation` component (local GUI model + OCR + perspective correction), pointed at by an environment variable:
 
 ```powershell
 $env:PHONE_AUTOMATION_HOME = "D:\path\to\phone_automation"
-python workflow_runner.py ai-task "在当前微信聊天发送你好"
+python workflow_runner.py ai-task "send 你好 in the current WeChat chat"
 ```
 
-没有该组件时，固定流程、GUI、HTTP、MCP 全部可用，只有 `ai-task` 不可用。
+Without that component, fixed workflows, the GUI, the HTTP API and MCP all still work — only `ai-task` is unavailable.
 
-## 打包便携版
+## Portable build
 
 ```powershell
 python -m PyInstaller --noconfirm --clean BtWriterPhone.spec
 ```
 
-或双击 `打包便携版.bat`。产物 `dist\BtWriterPhone\` 可整体复制到另一台 Windows 电脑，免装 Python；目标机只需 CH340 驱动和摄像头驱动。
+Or double-click `打包便携版.bat` ("build portable edition"). The output in `dist\BtWriterPhone\` copies to any Windows machine with no Python install; the target needs only the CH340 driver and a camera driver.
 
-## 安全边界与已知限制
+## Safety limits and known constraints
 
-- 控制器 `$20/$21/$22` 都是 0：**软限位、硬限位、回零全部关闭**。程序只靠软件边界检查，上电后必须人工设零。
-- 串口断线、Grbl 报警、服务重启都会让原点失效；不会自动回零。
-- 屏幕目标半径限制 120 mm，摄像头停靠点 145 mm，未设零点动 30 mm；超出直接拒绝。
-- 笔架弹簧回弹：不要手写 Z 上行命令，会打齿。
-- 桌面图标可能处于编辑模式，慢速下压会被识别成长按；普通点按用 `z_down_feed: 1200`。
-- 滑动必须 Z 下压与 XY **同时**启动，否则起点被按住约一秒，手机判成长按。
-- 同名图标（例如两个「微信」）、全局搜索入口、键盘布局切换都是常见陷阱，动作后必须核对页面标题/内容。
-- 摄像头同一时刻只能被一个进程占用；控制服务开着时，别的程序（包括另一个服务实例）打不开它。
-- 触控频率低，不适合高频批量操作；长时间连续下压会发热、笔头磨损。
+- Controller `$20/$21/$22` are all 0: **soft limits, hard limits and homing are all disabled.** The program relies on software bounds only, so you must zero it manually after every power-up.
+- A serial dropout, Grbl alarm or service restart invalidates the origin; nothing homes automatically.
+- Screen targets are limited to a 120 mm radius, the camera park point to 145 mm, pre-origin jogging to 30 mm. Anything beyond is refused.
+- Spring-return pen: never hand-write a Z-up command, it strips the gear.
+- Desktop icons may sit in edit mode; a slow press is read as a long-press. Plain taps use `z_down_feed: 1200`.
+- A swipe must start XY **together with** the Z press, otherwise the start point is held about a second and the phone reads a long-press.
+- Duplicate icons (two "WeChat" entries), global-search entry points and keyboard layout switches are common traps — verify the page title or content after every action.
+- The camera can be owned by one process at a time; while the service holds it, nothing else (including a second service instance) can open it.
+- Touch rate is low. Continuous pressing heats the tip and wears it down; this is not a bulk-tapping rig.
 
-## 目录
+## Layout
 
 ```
-btwriter-phone/
-├─ grbl_service.py          # 常驻控制服务：串口 + 运动 + 坐标映射 + HTTP
-├─ phone_camera.py          # 摄像头后端（可选替换）
-├─ phone_tapper_gui.py      # tkinter 可视化控制台
-├─ phone_tapper.py          # 命令行工具
-├─ touch_server.py          # 触屏采样页（标定用）
-├─ auto_calib.py            # 自动标定（需可选组件）
-├─ pressure_calib.py        # Z 接触深度校准
-├─ enable_speed_profile.py  # 加速配置切换
-├─ test_speed_profile.py    # 离线回归 + 测速
-├─ workflow_runner.py       # YAML 固定流程 / AI 半自动
-├─ phone_mcp_server.py      # MCP 适配
-├─ btwriter_app.py          # 便携版入口
-├─ tapper_config.json       # 设备与标定配置（模板）
-├─ flows/                   # 流程示例
-└─ docs/FIELD-NOTES.md      # 实机踩坑记录
+grbl-phone-automation/
+├─ grbl_service.py          # resident service: serial + motion + mapping + HTTP
+├─ phone_camera.py          # camera backend (swappable)
+├─ phone_tapper_gui.py      # tkinter console
+├─ phone_tapper.py          # CLI
+├─ touch_server.py          # touch sampling page (calibration)
+├─ auto_calib.py            # automatic calibration (optional component)
+├─ pressure_calib.py        # Z contact-depth calibration
+├─ enable_speed_profile.py  # switch to the faster profile
+├─ test_speed_profile.py    # offline regression + timing
+├─ workflow_runner.py       # YAML workflows / semi-auto AI
+├─ phone_mcp_server.py      # MCP adapter
+├─ btwriter_app.py          # portable-edition entry point
+├─ tapper_config.json       # device and calibration config (template)
+├─ flows/                   # example workflow
+└─ docs/FIELD-NOTES.md      # field notes from real failures
 ```
 
-## English
+The launcher `.bat` files have Chinese names (they are Windows shortcuts for a Chinese-language workflow). Mapping:
 
-Control a phone by physically tapping it with a GRBL plotter's pen. A camera watches the screen, an AI or a YAML workflow plans normalized `u/v` targets, and a loopback-only service (`127.0.0.1:8768`) moves the pen. Every action must be confirmed on a fresh frame — an `ok` response only means the motion finished.
+| File | Meaning |
+|---|---|
+| `启动写字机控制服务.bat` | start the plotter control service |
+| `启动手机触控界面.bat` | open the tkinter console |
+| `启动手机MCP服务.bat` | serve MCP over Streamable HTTP on 8769 |
+| `启动便携版.bat` | launch the packaged portable build |
+| `打包便携版.bat` | build the portable edition |
+| `启用加速.bat` | switch to the speed-v1 profile |
+| `配置Codex MCP.bat` | write the MCP entry into Codex config |
 
-No ADB, no accessibility service, no root, works on Android and iOS alike. The trade-off is speed: roughly 1–3 s per touch. Z is press-only (spring return + `G92`), XY and Z start together for swipes, and the service refuses arbitrary G-code. A ready-to-use MCP server exposes `phone_status`, `phone_camera`, `phone_tap`, `phone_tap_sequence`, `phone_swipe` and `phone_stop` to local AI clients.
+## Contact
 
-Windows only; requires a GRBL plotter, a camera over the phone, and manual re-zeroing after every power cycle.
+- Instagram: [liyuai68](https://www.instagram.com/liyuai68/)
+- Douyin (TikTok China): 李玉ai
+- WeChat: liyuweimeta
 
-## 联系与反馈
-
-- Instagram：[liyuai68](https://www.instagram.com/liyuai68/)
-- 抖音：李玉ai
-- 微信：liyuweimeta
-
-有问题欢迎在 Issues 里提，也可以直接私信。
+Issues and pull requests are welcome. For anything else, a DM works.
 
 ## License
 

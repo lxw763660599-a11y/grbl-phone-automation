@@ -1,47 +1,49 @@
-# 实机踩坑记录
+# Field notes
 
-这些不是设想，是在真机上一遍遍失败后改出来的。换设备、换摆位、换输入法时，先把这份清单过一遍。
+**English** · [简体中文](FIELD-NOTES.zh-CN.md)
 
-## 运动与时序
+None of this is theory. Every entry came from failing on real hardware, often more than once. Run through this list whenever you change device, position or IME.
 
-| 现象 | 原因 | 现在的处理 |
+## Motion and timing
+
+| Symptom | Cause | What the code does now |
 |---|---|---|
-| 点一下弹出图标菜单，像长按 | 下压太慢，Z 行程 7 mm 用 `F300` 要 1.4 秒 | 普通点按 `z_down_feed: 1200`，且受固件 `$112`（Z 最大速率）限制；点完只保留 `dwell_ms` 就松开 |
-| 滑动也变成长按，页面不动 | 先等完整的下压，再开始 XY，起点被按住约 1 秒 | 先发一段 `G1 X… Y… Z… F900` 让 Z 与 XY 同时启动，起步横移 ≤10 mm，紧接着继续拖，最后才抬笔 |
-| 抬笔时听到打齿 | 手动发 Z 上行 | 不发上行。弹簧回弹后只用 `G92` 重设逻辑 Z 坐标 |
-| 屏幕下沿点不亮，上沿反而太重 | 手机底部高度不平 | `z_contact_map` 按坐标记录局部接触深度，一次只调一个点 |
-| 服务重启后所有动作被拒 | 原点只在内存里，重启即失效 | 先 `status` 看 `origin_valid`，人工对中心后 `set-zero` |
-| 移动很慢 | 每步都重新打开串口、等满读取 | 串口常驻；按已到达字节读；释放后不重复等 0.35 s |
+| A tap pops an icon menu, as if long-pressed | The press was too slow: 7 mm of Z at `F300` takes ~1.4 s | Plain taps use `z_down_feed: 1200` (capped by firmware `$112`, the Z max rate). Release right after `dwell_ms`, no Z-up command |
+| Swipes also register as long-press, page does not move | Waiting for a full press before starting XY holds the start point ~1 s | Send one `G1 X… Y… Z… F900` so Z and XY start together, travel ≤10 mm, then continue dragging, lift only at the end |
+| Gear-stripping noise when lifting | Hand-written Z-up command | Never send Z-up. The spring lifts the pen; logical Z is reset with `G92` |
+| Bottom of the screen does not register, top is too heavy | Phone bed is not flat | `z_contact_map` stores contact depth per region; change one sample at a time |
+| Every action refused after a restart | The origin only lives in memory | Check `origin_valid` first, re-align by hand, `set-zero` |
+| Motion feels slow | Port reopened per command, reads waiting for a full buffer | Serial stays open; reads take only what has arrived; the release wait is not repeated |
 
-## 坐标与标定
+## Coordinates and calibration
 
-- 摄像头照片像素 ≠ 触屏坐标。必须用标定得到的仿射矩阵。
-- 采样页视口尺寸变化（全屏切换、浏览器缩放）会让旧矩阵失效；采样过程中视口变了，当前点应直接拒收。
-- 屏幕边缘没有直接采样，靠外推；别把目标点到贴边 12 px 以内。
-- 摄像头分辨率一变（例如 720×1280 → 1440×2560），透视矫正参数全部作废，必须重标。
+- Camera pixels are not touch coordinates. Use the calibrated affine matrix.
+- Changing the sampling page viewport (fullscreen toggle, browser zoom) invalidates the saved matrix. If the viewport changes mid-sampling, reject the current point and start over.
+- Screen edges are never sampled directly, they are extrapolated — do not aim within 12 px of the border.
+- A camera resolution change (e.g. 720×1280 → 1440×2560) invalidates all perspective-correction parameters. Re-calibrate.
 
-## 手机界面
+## Phone UI
 
-- **同名图标**：桌面上可能有两个都叫「微信」的图标，打开后要核对标题/聊天列表，不能只看图标。
-- **全局搜索**：聊天页顶部放大镜是全局搜索，搜出来的是网页/商品。联系人要从通讯录或当前聊天列表进。
-- **负一屏**：从屏幕左边缘往右滑会打开负一屏，不是翻桌面。翻页从屏幕中部开始。
-- **桌面末页**：已经在最后一页时，同方向再滑不会换页；先换方向，别误判成没收到触摸。
-- **键盘布局**：九宫格拼音和 QWERTY 的键位完全不同，按 QWERTY 坐标点九宫格会全错。每种布局单独标。
-- **键盘收起**：发送键会跑到最底部，之前记录的键盘态坐标失效；保持键盘打开再发。
-- **发送键很敏感**：不同机型/缩放下差几个像素就点不中，必须以「新时间戳消息出现 + 输入框清空」确认，不能只看 API ok，也不能反复盲点。
+- **Duplicate icons**: there may be two icons both called "WeChat". Confirm the title or chat list after opening; the icon alone proves nothing.
+- **Global search**: the magnifier on a chat page is a global search and returns web/product results. Enter contacts from the address book or the current chat list.
+- **Left-edge swipe**: swiping right from the very left edge opens the "today" panel, it does not page the launcher. Start page swipes from the middle of the screen.
+- **Last launcher page**: once on the final page, the same direction no longer pages. Flip direction instead of assuming the touch was lost.
+- **IME layout**: T9 pinyin and QWERTY have completely different key positions. Tapping QWERTY coordinates on a T9 pad hits the wrong keys every time. Calibrate each layout separately.
+- **Keyboard collapse**: the send button moves to the very bottom, so previously recorded keyboard-state coordinates no longer apply. Keep the keyboard up while sending.
+- **Send button is fussy**: a few pixels off across models and zoom levels means no send. Confirm success with "a message with a new timestamp appeared plus the input box cleared" — never trust an API `ok`, and never blind-retry.
 
-## 流程设计
+## Workflow design
 
-- API 返回 `ok` 只代表运动完成。**业务成功只能靠新画面判断**。
-- 连续输入文字用 `/api/tap-sequence`：整串先校验，失败就一个键都不点；成功后只停车一次。
-- 发送、发布、删除、付款这类外发动作必须显式授权（`--approve-send` 或任务描述里写明），执行前记录 `action_in_progress`，中断后不允许自动重发。
-- 固定流程只适合页面稳定的场景。新页面、布局变化时先用 `ai-task` 跑通并逐屏核对，再把步骤固化成 YAML。
-- 首次接触某台设备时，先做抬笔移动和拍照测速，再跑完整流程；不要一上来就发消息。
+- An `ok` response only means the motion finished. Business success is judged from a fresh frame.
+- Type text with `/api/tap-sequence`: validate the whole string first, tap nothing if it fails, park once at the end.
+- Sending, publishing, deleting and paying are outbound actions: they need explicit authorization (`--approve-send` or an explicit task statement), an `action_in_progress` marker, and no automatic resume after interruption.
+- Fixed workflows suit stable pages only. On a new page or after a layout change, run `ai-task` once and verify screen by screen, then freeze the steps into YAML.
+- On a new rig, benchmark lift-and-move and frame capture before running a full flow. Never start by sending a message.
 
-## 实测参考（一台具体设备，仅作量级参考）
+## Measured reference (one specific rig, order of magnitude only)
 
-- 首次打开摄像头约 1.9 s；之后每请求一张新帧约 82–85 ms（本机帧龄 3–5 ms，不含手机到电脑的传输延迟）。
-- 抬笔移动 10 mm 约 270 ms（改造前约 1.13 s）。
-- 普通点按端到端约 2.2 s；远距离主页键约 3.9 s。
+- First camera open ~1.9 s; each new frame request ~82–85 ms (local frame age 3–5 ms, excluding phone-to-PC transport).
+- Lift-and-move of 10 mm ~270 ms (was ~1.13 s before the speed work).
+- A plain tap end to end ~2.2 s; a long home-key move ~3.9 s.
 
-换机器、换行程、换速度配置后这些数字都会变，不要当成承诺。
+These change with machine, travel and speed profile. Do not treat them as a promise.
