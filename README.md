@@ -193,6 +193,7 @@ Windows only; requires a GRBL plotter, a camera over the phone, and manual re-ze
 
 - Instagram：[liyuai68](https://www.instagram.com/liyuai68/)
 - 抖音：李玉ai
+- 微信：liyuweimeta
 
 有问题欢迎在 Issues 里提，也可以直接私信。
 
